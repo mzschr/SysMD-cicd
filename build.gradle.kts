@@ -16,14 +16,14 @@ import java.nio.file.Path
  * - for use of local AADD, set path to clone of it in `gradle.properties`.
  */
 group   = "com.github.tukcps"
-version = "4.3.2"               // must be number.number.number
+version = "4.3.3"               // must be number.number.number
 
 /**
  * Which version of AADD to use if downloaded automatically as Maven dependency.
  * If a local installation is used, adapt `gradle.properties` accordingly.
  * Take care of capital (or non-capital) spelling of AADD / aadd.
  */
-val aaddVersion = "0.9.14"
+val aaddVersion = "0.9.17"
 
 if (JavaVersion.current() < JavaVersion.VERSION_25) {
     throw GradleException("The build must be run with JVM 25 or newer.")
@@ -219,35 +219,62 @@ private fun ExecSpec.jpackage(packageType : String, additionalArgs : List<String
     commandLine(args)
 }
 
+val hostOs: OperatingSystem = OperatingSystem.current()
+
 /**
- * Task that generates an installer package for SysMD Notebook.
- * For Windows, WiX-Tools 3.0 to 3.11.2 must be installed.
+ * Installer package types jpackage can build on this OS, each with the host packaging binaries it requires.
+ * For Windows, the WiX Toolset must be installed as well.
+ */
+val installerTypes: Map<String, List<String>> = when {
+    hostOs.isWindows -> mapOf("msi" to emptyList())
+    hostOs.isMacOsX -> mapOf("dmg" to emptyList())
+    hostOs.isLinux -> mapOf("deb" to listOf("dpkg-deb", "fakeroot"), "rpm" to listOf("rpm", "rpmbuild"))
+    else -> emptyMap()
+}
+
+fun installerTaskName(packageType: String) = "generateSysMD${packageType.replaceFirstChar(Char::uppercase)}Installer"
+
+fun isOnPath(executable: String) = System.getenv("PATH").orEmpty()
+    .split(File.pathSeparator)
+    .any { File(it, executable).canExecute() }
+
+/**
+ * Tasks that generate one installer package type each, e.g. `generateSysMDRpmInstaller`.
  * If it does not work, make bootJar explicit first and ensure that the folder 'libraries' is empty before.
  */
-tasks.register<Exec>("generateSysMDInstaller") {
-    description = "Creates the SysMD installer"
+installerTypes.keys.forEach { packageType ->
+    tasks.register<Exec>(installerTaskName(packageType)) {
+        description = "Creates the SysMD $packageType installer"
+        group = "sysmd"
+        dependsOn("bootJar")
+
+        val additionalArgs = when (packageType) {
+            "msi" -> listOf("--win-shortcut", "--win-menu", "--win-dir-chooser", "--win-per-user-install")
+            else -> emptyList()
+        }
+
+        jpackage(packageType, additionalArgs)
+    }
+}
+
+/**
+ * Task that generates all installer packages for SysMD Notebook whose packaging binaries are installed on this host.
+ * On Linux, this is deb and/or rpm.
+ */
+tasks.register("generateSysMDInstaller") {
+    description = "Creates the SysMD installers supported by this host"
     group = "sysmd"
-    dependsOn("bootJar")
 
-    val os = OperatingSystem.current()
+    if (installerTypes.isEmpty()) throw GradleException("Unsupported OS: ${hostOs.name}")
 
-    // Package type, depending on OS
-    val packageType = when {
-        os.isWindows -> "msi"
-        os.isMacOsX -> "dmg"
-        os.isLinux -> "deb" // TODO: also make RPM if host OS supports it
-        else -> throw GradleException("Unsupported OS: ${os.name}")
+    val (buildable, skipped) = installerTypes.entries.partition { (_, tools) -> tools.all(::isOnPath) }
+    skipped.forEach { (packageType, tools) ->
+        logger.lifecycle("Skipping $packageType installer: requires ${tools.joinToString()} on the PATH")
     }
 
-    // Additional arguments for jPackage, depending on OS
-    val additionalArgs = when {
-        os.isWindows -> listOf("--win-shortcut", "--win-menu", "--win-dir-chooser", "--win-per-user-install")
-        os.isMacOsX -> emptyList()
-        os.isLinux -> emptyList()
-        else -> throw GradleException("Unsupported OS: ${os.name}")
-    }
-
-    jpackage(packageType, additionalArgs)
+    // Without any packaging binaries, still run the first type so jpackage reports what is missing
+    val packageTypes = buildable.ifEmpty { skipped.take(1) }.map { it.key }
+    dependsOn(packageTypes.map(::installerTaskName))
 }
 
 tasks.register<Exec>("generateSysMDAppDir") {

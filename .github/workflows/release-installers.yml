@@ -1,0 +1,104 @@
+# Builds the SysMD Notebook installers for all supported platforms and attaches them to the GitHub release.
+name: Release Installers
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  installers:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Entries without a container run directly on the runner
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (deb, AppImage)
+            os: ubuntu-24.04
+            arch: x86_64
+            # Request each format explicitly so a missing packaging tool fails the build instead of being skipped
+            tasks: generateSysMDDebInstaller generateSysMDAppImage
+          # A Fedora host lets jpackage resolve the rpm's package dependencies from the rpm database
+          - name: Linux (rpm)
+            os: ubuntu-24.04
+            container: fedora:latest
+            arch: x86_64
+            tasks: generateSysMDRpmInstaller
+          - name: Windows (msi)
+            os: windows-latest
+            arch: x86_64
+            tasks: generateSysMDMsiInstaller
+          - name: macOS Apple Silicon (dmg)
+            os: macos-latest
+            arch: arm64
+            tasks: generateSysMDDmgInstaller
+
+    steps:
+      # Must run before setup-java, which needs tar to unpack the JDK
+      - name: Install Fedora packaging tools
+        if: matrix.container
+        run: >
+          dnf install -y git tar gzip findutils gh rpm-build
+          libX11 libXext libXi libXrender libXtst alsa-lib freetype fontconfig
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux' && !matrix.container
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot
+          sudo curl -fsSL -o /usr/local/bin/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          sudo chmod +x /usr/local/bin/appimagetool
+          # Runners have no FUSE; let AppImages unpack themselves instead of mounting
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Install WiX Toolset
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add -g WixToolset.Util.wixext/5.0.2 WixToolset.UI.wixext/5.0.2
+
+      - name: Build installers
+        shell: bash
+        run: ./gradlew ${{ matrix.tasks }}
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          shopt -s nullglob
+          mkdir dist
+          for f in build/installer/*.{deb,rpm,AppImage,msi,dmg}; do
+            name=$(basename "$f")
+            name=${name// /_}
+            # deb, rpm and AppImage already carry the architecture in their names
+            case "$name" in
+              *.msi|*.dmg) name="${name%.*}-${{ matrix.arch }}.${name##*.}" ;;
+            esac
+            cp "$f" "dist/$name"
+          done
+          ls -l dist
+          [ -n "$(ls dist)" ] || { echo "No installers were produced"; exit 1; }
+
+      - name: Upload installers to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Name the repository explicitly so gh doesn't rely on the git remote, which containers may not trust
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber
