@@ -14,6 +14,13 @@ object GeneratorConfiguration {
     const val KERML_SOURCE = "https://www.omg.org/spec/KerML/$VERSION/KerML.xmi"
     const val SYSML_SOURCE = "https://www.omg.org/spec/SysML/$VERSION/SysML.xmi"
 
+    /**
+     * User agent used for requests to the OMG servers.
+     * Uses build version received from gradle, or directly via JVM args.
+     * Required because the OMG servers block default curl and java user agents.
+     */
+    val USER_AGENT = "SysMD/" + (System.getProperty("sysmd.version") ?: "unknown")
+
     /** Local KerML XMI file. */
     val KERML_XMI: Path = Path.of("src", "main", "resources", "metamodel", "KerML.xmi")
 

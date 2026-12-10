@@ -399,6 +399,9 @@ fun registerGeneratorTask(
         mainClass.set("com.github.tukcps.sysmd.model.generator.GeneratorMain")
         classpath = generatorSourceSet.runtimeClasspath
 
+        // Used to construct a user agent
+        systemProperty("sysmd.version", version)
+
         target?.let {
             args(it)
         }
