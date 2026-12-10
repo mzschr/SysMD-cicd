@@ -74,9 +74,13 @@ jobs:
           "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add -g WixToolset.Util.wixext/5.0.2 WixToolset.UI.wixext/5.0.2
 
+      # Gradle retries 429s from Maven Central, but by default gives up after ~3s; back off for up to ~2.5min instead
       - name: Build installers
         shell: bash
-        run: ./gradlew ${{ matrix.tasks }}
+        run: >
+          ./gradlew ${{ matrix.tasks }}
+          -Dorg.gradle.internal.network.retry.max.attempts=6
+          -Dorg.gradle.internal.network.retry.initial.backOff=5000
 
       - name: Collect installers
         shell: bash
