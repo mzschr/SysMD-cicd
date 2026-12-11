@@ -34,7 +34,7 @@ jobs:
             arch: x86_64
             tasks: generateSysMDMsiInstaller
           - name: macOS Apple Silicon (dmg)
-            os: macos-latest
+            os: [self-hosted, macOS, ARM64]
             arch: arm64
             tasks: generateSysMDDmgInstaller
 
